@@ -1,14 +1,12 @@
 #include "my_home_device.h"
 #include <mcp_server.h>
 #include <esp_http_client.h>
-#include <esp_websocket_client.h>
 #include <cJSON.h>
 #include <esp_log.h>
 #include <string.h>
-#include <esp_timer.h>
 
+// 移除了 websocket 和 timer 的引用，因为监控系统已删除
 #define TAG "HomeDevice"
-#define MON_TAG "ElderlyMonitor"
 
 // =================================================================================
 // Part 1: Home Assistant 基础功能 (HTTP Helper)
@@ -114,211 +112,7 @@ void MyHomeDevice::CallService(const char* base_url, const char* token, const ch
 }
 
 // =================================================================================
-// Part 2: 老人看护监控 (AI 联动版)
-// =================================================================================
-
-// 【核心函数】上报状态给 AI 管家
-void MyHomeDevice::ReportStatusToAI(const std::string& content, bool is_urgent) {
-    ESP_LOGI(MON_TAG, "📤 [上报 AI] 事件: %s | 紧急: %d", content.c_str(), is_urgent);
-
-    // TODO: ==========================================================
-    // 在这里对接你的 AI 大脑输入接口
-    // ==========================================================
-    
-    // 假设你的 AI 系统可以通过某种方式接收“外部感知信息”
-    // 例如：将这条消息放入 AI 的上下文队列，或者触发一条系统提示词
-    
-    // 示例伪代码：
-    // McpServer::GetInstance().InjectSystemContext("【传感器事件】" + content);
-    
-    // 如果是紧急事件（is_urgent == true），你可能希望 AI 立即打断当前状态并说话
-    // if (is_urgent) {
-    //     McpServer::GetInstance().TriggerUrgentAlert(content);
-    // }
-}
-
-// 自动登录获取 UID
-bool MyHomeDevice::PerformMonitorLogin() {
-    ESP_LOGI(MON_TAG, "正在登录监控平台...");
-
-    char post_data[128];
-    snprintf(post_data, sizeof(post_data), "user=%s&password=%s", MONITOR_USER, MONITOR_PASS);
-
-    esp_http_client_config_t config = {};
-    config.url = MONITOR_LOGIN_URL;
-    config.method = HTTP_METHOD_POST;
-    config.timeout_ms = 10000;
-    config.cert_pem = NULL;
-    config.skip_cert_common_name_check = true;
-
-    esp_http_client_handle_t client = esp_http_client_init(&config);
-    
-    esp_http_client_set_header(client, "Content-Type", "application/x-www-form-urlencoded;charset=UTF-8");
-    esp_http_client_set_header(client, "User-Agent", "Mozilla/5.0 (ESP32)");
-    esp_http_client_set_post_field(client, post_data, strlen(post_data));
-
-    esp_err_t err = esp_http_client_perform(client);
-    bool success = false;
-
-    if (err == ESP_OK) {
-        int content_len = esp_http_client_get_content_length(client);
-        if (content_len > 0) {
-            char *buffer = (char *)malloc(content_len + 1);
-            if (buffer) {
-                if (esp_http_client_read(client, buffer, content_len) > 0) {
-                    buffer[content_len] = 0; 
-                    cJSON *root = cJSON_Parse(buffer);
-                    if (root) {
-                        cJSON *code = cJSON_GetObjectItem(root, "code");
-                        cJSON *data = cJSON_GetObjectItem(root, "data");
-                        if (code && code->valueint == 1 && data && cJSON_IsString(data)) {
-                            this->current_uid = std::string(data->valuestring);
-                            ESP_LOGI(MON_TAG, "✅ 登录成功! UID已获取");
-                            success = true;
-                        }
-                        cJSON_Delete(root);
-                    }
-                }
-                free(buffer);
-            }
-        }
-    } else {
-        ESP_LOGE(MON_TAG, "登录请求失败: %s", esp_err_to_name(err));
-    }
-
-    esp_http_client_cleanup(client);
-    return success;
-}
-
-// WebSocket 事件处理
-void MyHomeDevice::WebSocketEventHandler(void *handler_args, esp_event_base_t base, int32_t event_id, void *event_data) {
-    esp_websocket_event_data_t *data = (esp_websocket_event_data_t *)event_data;
-    MyHomeDevice* self = (MyHomeDevice*)handler_args;
-
-    switch (event_id) {
-        case WEBSOCKET_EVENT_CONNECTED: {
-            ESP_LOGI(MON_TAG, "WS 已连接，发送鉴权...");
-            cJSON *auth_json = cJSON_CreateObject();
-            cJSON_AddStringToObject(auth_json, "uid", self->current_uid.c_str());
-            char *auth_str = cJSON_PrintUnformatted(auth_json);
-            esp_websocket_client_send_text(data->client, auth_str, strlen(auth_str), portMAX_DELAY);
-            free(auth_str);
-            cJSON_Delete(auth_json);
-            break;
-        }
-        case WEBSOCKET_EVENT_DATA: {
-            if (data->data_len <= 0) break;
-            char *json_str = (char *)malloc(data->data_len + 1);
-            if (!json_str) break;
-            memcpy(json_str, data->data_ptr, data->data_len);
-            json_str[data->data_len] = 0;
-
-            cJSON *root = cJSON_Parse(json_str);
-            if (root) {
-                cJSON *type = cJSON_GetObjectItem(root, "type");
-                cJSON *params = cJSON_GetObjectItem(root, "parameters");
-                
-                // (A) 握手成功
-                if (type && type->valueint == 1) {
-                    ESP_LOGI(MON_TAG, "🎉 监控链路已打通");
-                }
-                // (B) 心跳保活
-                if (params) {
-                    cJSON *info = cJSON_GetObjectItem(params, "info");
-                    if (info && strcmp(info->valuestring, "alive") == 0) {
-                        const char *pong = "{\"type\":0,\"info\":\"ok\"}";
-                        esp_websocket_client_send_text(data->client, pong, strlen(pong), portMAX_DELAY);
-                    }
-                }
-                // (C) 状态变化事件 (Type 2)
-                if (type && type->valueint == 2) {
-                    cJSON *info = cJSON_GetObjectItem(root, "info");
-                    if (info) {
-                        cJSON *title = cJSON_GetObjectItem(info, "event_title");
-                        if (title && cJSON_IsString(title)) {
-                            const char* t_str = title->valuestring;
-                            
-                            // 场景 1: 坐下
-                            if (strstr(t_str, "在坐") || strstr(t_str, "在卧")) {
-                                if (self->sit_start_time == 0) {
-                                    self->sit_start_time = esp_timer_get_time();
-                                    self->has_alerted = false;
-                                    
-                                    // 上报给 AI，不紧急
-                                    self->ReportStatusToAI("传感器感知：老人刚刚坐下了。", false);
-                                }
-                            }
-                            // 场景 2: 离开
-                            else if (strstr(t_str, "离坐") || strstr(t_str, "离卧")) {
-                                if (self->sit_start_time != 0) {
-                                    int64_t duration_sec = (esp_timer_get_time() - self->sit_start_time) / 1000000;
-                                    self->sit_start_time = 0;
-                                    self->has_alerted = false;
-
-                                    char msg_buf[128];
-                                    snprintf(msg_buf, sizeof(msg_buf), "传感器感知：老人起身离开了，本次久坐时长 %lld 秒。", duration_sec);
-                                    
-                                    // 上报给 AI，不紧急
-                                    self->ReportStatusToAI(std::string(msg_buf), false);
-                                }
-                            }
-                        }
-                    }
-                }
-                cJSON_Delete(root);
-            }
-            free(json_str);
-            break;
-        }
-        case WEBSOCKET_EVENT_DISCONNECTED:
-            ESP_LOGW(MON_TAG, "WS 断开，尝试重连...");
-            break;
-    }
-}
-
-// 后台计时线程 (只负责发超时信号给 AI)
-void MyHomeDevice::MonitorWatchdogTask(void *arg) {
-    MyHomeDevice* self = (MyHomeDevice*)arg;
-    while (1) {
-        vTaskDelay(pdMS_TO_TICKS(1000)); 
-
-        if (self->sit_start_time != 0) {
-            int64_t now = esp_timer_get_time();
-            int64_t duration_sec = (now - self->sit_start_time) / 1000000; 
-
-            // 阈值：120秒
-            if (duration_sec > 120 && !self->has_alerted) {
-                // 上报给 AI，标记为【紧急】
-                self->ReportStatusToAI("警告：检测到老人久坐已超过2分钟，请立即进行健康提醒！", true);
-                
-                self->has_alerted = true; 
-            }
-        }
-    }
-}
-
-// 启动入口
-void MyHomeDevice::StartElderlyMonitor() {
-    if (!PerformMonitorLogin()) {
-        ESP_LOGE(MON_TAG, "启动失败：无法登录监控平台");
-        return;
-    }
-
-    esp_websocket_client_config_t ws_cfg = {};
-    ws_cfg.uri = MONITOR_WS_URL;
-    ws_cfg.cert_pem = NULL;
-    ws_cfg.skip_cert_common_name_check = true; 
-
-    ws_client = esp_websocket_client_init(&ws_cfg);
-    esp_websocket_register_events(ws_client, WEBSOCKET_EVENT_ANY, WebSocketEventHandler, (void*)this);
-    esp_websocket_client_start(ws_client);
-
-    // 启动后台计时线程
-    xTaskCreate(MonitorWatchdogTask, "monitor_task", 4096, this, 5, NULL);
-}
-
-// =================================================================================
-// Part 3: 注册 HA 控制工具 (MCP Tool)
+// Part 2: 注册 HA 控制工具 (MCP Tool)
 // =================================================================================
 
 void MyHomeDevice::RegisterHomeDeviceTools() {
@@ -410,5 +204,5 @@ void MyHomeDevice::RegisterHomeDeviceTools() {
             }
         });
 
-    ESP_LOGI(TAG, "Hybrid Home Assistant Tools Registered");
+    ESP_LOGI(TAG, "Home Assistant Tools Registered (Monitor Removed)");
 }

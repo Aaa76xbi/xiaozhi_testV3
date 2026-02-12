@@ -409,7 +409,7 @@ void Application::Start() {
 
     // 2. 启动老人久坐监控 (新增这一行)
     ESP_LOGI(TAG, "正在启动老人智能监控服务...");
-    MyHomeDevice::GetInstance().StartElderlyMonitor();
+    // MyHomeDevice::GetInstance().StartElderlyMonitor();
     // =========== 【修改结束】 ===========
 
     if (ota.HasMqttConfig()) {

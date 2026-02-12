@@ -40,7 +40,7 @@ public:
     void RegisterHomeDeviceTools();
 
     // 启动老人监控功能 (请在 main 函数网络连接成功后调用)
-    void StartElderlyMonitor();
+    // void StartElderlyMonitor();
 
     // HA 通用控制函数
     void CallService(const char* base_url, const char* token, const char* domain, const char* service, const char* entity_id);
@@ -49,22 +49,22 @@ public:
     // 【核心】将传感器状态上报给 AI 大脑
     // content: 事件描述
     // is_urgent: 是否为紧急事件（如久坐报警）
-    void ReportStatusToAI(const std::string& content, bool is_urgent = false);
+    // void ReportStatusToAI(const std::string& content, bool is_urgent = false);
 
 private:
     MyHomeDevice() = default;
     ~MyHomeDevice() = default;
 
     // --- 监控相关私有变量 ---
-    std::string current_uid;      // 存储 Token
-    int64_t sit_start_time = 0;   // 坐下开始时间 (0表示未坐)
-    bool has_alerted = false;     // 是否已触发超时警告
-    esp_websocket_client_handle_t ws_client = nullptr;
+    // std::string current_uid;      // 存储 Token
+    // int64_t sit_start_time = 0;   // 坐下开始时间 (0表示未坐)
+    // bool has_alerted = false;     // 是否已触发超时警告
+    // esp_websocket_client_handle_t ws_client = nullptr;
 
     // --- 监控相关私有函数 ---
-    bool PerformMonitorLogin();   // HTTP 登录拿 Token
-    static void WebSocketEventHandler(void *handler_args, esp_event_base_t base, int32_t event_id, void *event_data);
-    static void MonitorWatchdogTask(void *arg); // 后台计时任务
+    // bool PerformMonitorLogin();   // HTTP 登录拿 Token
+    // static void WebSocketEventHandler(void *handler_args, esp_event_base_t base, int32_t event_id, void *event_data);
+    // static void MonitorWatchdogTask(void *arg); // 后台计时任务
 };
 
 #endif // MY_HOME_DEVICE_H
